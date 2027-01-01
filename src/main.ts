@@ -9,12 +9,15 @@ import { CAR_SPEC } from './car/carSpec.ts';
 import { GamepadInput } from './input/gamepadInput.ts';
 import { KeyboardInput } from './input/keyboardInput.ts';
 import { createSteeringFilterState, updateKeyboardSteering } from './input/steeringFilter.ts';
+import { getBenchmarkShot } from './render/benchmarkShots.ts';
 import { createChaseCamera } from './render/chaseCamera.ts';
+import { loadEnvironment } from './render/environment.ts';
 import { createGreyboxCar } from './render/greyboxCar.ts';
 import { createGreyboxScene } from './render/greyboxScene.ts';
+import { createPostPipeline } from './render/postPipeline.ts';
 import { createRenderer } from './render/renderer.ts';
 import { createSimulation } from './sim/simulation.ts';
-import type { VehicleInput } from './sim/types.ts';
+import { emptyInput, type VehicleInput } from './sim/types.ts';
 import { generateStage } from './stage/stageGenerator.ts';
 import { SURFACES } from './stage/surface.ts';
 import { DebugOverlay } from './ui/debugOverlay.ts';
@@ -37,24 +40,43 @@ async function bootstrap(): Promise<void> {
   }
 
   const stage = generateStage(urlParams.seed);
+  const benchmarkShot = urlParams.shot !== null ? getBenchmarkShot(urlParams.shot, stage) : null;
   let autoTransmission = true;
   const sim = await createSimulation({
     stage,
     spec: CAR_SPEC,
     assistPreset: urlParams.assists,
     autoTransmission,
-    autodrive: urlParams.autodrive,
+    autodrive: benchmarkShot === null && urlParams.autodrive,
+    startS: benchmarkShot !== null ? benchmarkShot.carStartS : 0,
   });
+
+  if (benchmarkShot !== null) {
+    const idle = emptyInput();
+    for (let i = 0; i < benchmarkShot.settleTicks; i += 1) {
+      sim.stepFixed(idle);
+    }
+  }
 
   const sceneHandle = createGreyboxScene(stage);
   const carVisual = createGreyboxCar(CAR_SPEC);
   sceneHandle.scene.add(carVisual.group);
   const chaseCam = createChaseCamera(sceneHandle.camera);
-  chaseCam.snap(sim.getInterpolatedPose(), sim.getSnapshot(), stage);
+  if (benchmarkShot !== null) {
+    if (benchmarkShot.isCockpit) {
+      const cabin = carVisual.group.children[1];
+      if (cabin !== undefined) cabin.visible = false;
+    }
+    benchmarkShot.computeCamera(stage, sim.getInterpolatedPose(), sceneHandle.camera);
+  } else {
+    chaseCam.snap(sim.getInterpolatedPose(), sim.getSnapshot(), stage);
+  }
   carVisual.update(sim.getInterpolatedPose());
 
   const overlay = new DebugOverlay(overlayEl, urlParams.debug);
   const ctx = await createRenderer(canvas, sceneHandle.camera);
+  const env = await loadEnvironment(sceneHandle.scene, sceneHandle.camera);
+  const postPipeline = createPostPipeline(ctx.renderer, sceneHandle.scene, sceneHandle.camera);
 
   let paused = false;
   const steerFilter = createSteeringFilterState();
@@ -85,7 +107,7 @@ async function bootstrap(): Promise<void> {
     const snap = sim.getSnapshot();
     const info = ctx.renderer.info;
     return freezeGameState({
-      phase: 1,
+      phase: 2,
       backend: ctx.backend,
       fps,
       frameTimeMs,
@@ -135,10 +157,20 @@ async function bootstrap(): Promise<void> {
 
   let smoothedFrameMs = 16.67;
   let lastOverlayUpdateMs = 0;
+  let shotNeedsRender = true;
+  let shotFramesRemaining = benchmarkShot !== null ? 3 : 0;
+
+  window.addEventListener('resize', () => {
+    shotNeedsRender = true;
+    if (benchmarkShot !== null) shotFramesRemaining = 2;
+    env.updateForCamera(sceneHandle.camera);
+  });
 
   window.addEventListener('beforeunload', () => {
     keyboard.dispose();
     carVisual.dispose();
+    postPipeline.dispose();
+    env.dispose();
     sceneHandle.dispose();
     sim.dispose();
     ctx.dispose();
@@ -151,6 +183,14 @@ async function bootstrap(): Promise<void> {
     const frameMs = deltaS * 1000;
     if (frameMs > 0) {
       smoothedFrameMs = smoothedFrameMs * 0.9 + frameMs * 0.1;
+    }
+
+    if (benchmarkShot !== null) {
+      if (!shotNeedsRender && shotFramesRemaining <= 0) {
+        return;
+      }
+      shotNeedsRender = false;
+      shotFramesRemaining = Math.max(0, shotFramesRemaining - 1);
     }
 
     const kb = keyboard.sample();
@@ -193,18 +233,20 @@ async function bootstrap(): Promise<void> {
           lookY: gp.lookY,
         };
 
-    if (!paused) {
+    if (!paused && benchmarkShot === null) {
       sim.advanceFrame(deltaS, combinedInput);
     }
 
     const pose = sim.getInterpolatedPose();
     const snap = sim.getSnapshot();
     carVisual.update(pose);
-    chaseCam.update(pose, snap, stage, combinedInput.lookX, combinedInput.lookY, deltaS, sim.getTimeS());
+    if (benchmarkShot !== null) {
+      benchmarkShot.computeCamera(stage, pose, sceneHandle.camera);
+    } else {
+      chaseCam.update(pose, snap, stage, combinedInput.lookX, combinedInput.lookY, deltaS, sim.getTimeS());
+    }
 
-    // Keep directional shadow frustum centered near the car.
-    sceneHandle.sunLight.target.position.set(pose.position.x, pose.position.y, pose.position.z);
-    sceneHandle.sunLight.position.set(pose.position.x + 80, pose.position.y + 110, pose.position.z + 65);
+    env.updateForCamera(sceneHandle.camera);
 
     const nowMs = performance.now();
     if (!paused && gp.connected && snap.groundedWheels > 0) {
@@ -213,10 +255,10 @@ async function bootstrap(): Promise<void> {
       gamepad.updateRumble(Math.min(1, rough), Math.min(1, slipMax * 0.5), nowMs);
     }
 
-    ctx.renderer.render(sceneHandle.scene, sceneHandle.camera);
+    postPipeline.render();
 
     latestState = makeState(smoothedFrameMs > 0 ? 1000 / smoothedFrameMs : 0, smoothedFrameMs);
-    if (nowMs - lastOverlayUpdateMs >= 80 || lastOverlayUpdateMs === 0) {
+    if (nowMs - lastOverlayUpdateMs >= 80 || lastOverlayUpdateMs === 0 || benchmarkShot !== null) {
       overlay.update(latestState);
       lastOverlayUpdateMs = nowMs;
     }

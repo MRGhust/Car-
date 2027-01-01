@@ -21,16 +21,16 @@ export function createGreyboxCar(spec: CarSpec): GreyboxCarHandle {
   };
 
   const bodyMat = track(
-    new THREE.MeshStandardNodeMaterial({ color: 0xc9d0d4, roughness: 0.45, metalness: 0.15 }),
+    new THREE.MeshStandardNodeMaterial({ color: 0x8c959d, roughness: 0.38, metalness: 0.25 }),
   );
   const cabinMat = track(
-    new THREE.MeshStandardNodeMaterial({ color: 0x3b444b, roughness: 0.25, metalness: 0.2 }),
+    new THREE.MeshStandardNodeMaterial({ color: 0x161b20, roughness: 0.16, metalness: 0.35 }),
   );
   const tyreMat = track(
-    new THREE.MeshStandardNodeMaterial({ color: 0x222528, roughness: 0.88, metalness: 0.0 }),
+    new THREE.MeshStandardNodeMaterial({ color: 0x131517, roughness: 0.90, metalness: 0.0 }),
   );
   const rimMat = track(
-    new THREE.MeshStandardNodeMaterial({ color: 0x9aa4aa, roughness: 0.38, metalness: 0.6 }),
+    new THREE.MeshStandardNodeMaterial({ color: 0x8b959c, roughness: 0.30, metalness: 0.78 }),
   );
   const headMat = track(
     new THREE.MeshStandardNodeMaterial({ color: 0xfff3c4, emissive: 0xffe4a0, emissiveIntensity: 0.6, roughness: 0.2 }),

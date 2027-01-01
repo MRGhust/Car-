@@ -15,7 +15,7 @@ export interface CarDebugState {
 }
 
 export interface GameDebugState {
-  readonly phase: 0 | 1;
+  readonly phase: 0 | 1 | 2;
   readonly backend: RendererBackendName;
   readonly fps: number;
   readonly frameTimeMs: number;

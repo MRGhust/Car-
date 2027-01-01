@@ -64,6 +64,15 @@ describe('gameState', () => {
       shot: null,
       debug: true,
       autodrive: false,
+      autodriveFinished: false,
+      stageLengthM: 0,
+      timeS: 0,
+      penaltyS: 0,
+      resetCount: 0,
+      paused: false,
+      autoTransmission: true,
+      cameraMode: 'chase',
+      car: null,
     };
 
     const target: { __game?: GameDebugState } = {};

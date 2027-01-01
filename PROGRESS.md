@@ -1,40 +1,55 @@
 # Forest Rally — Progress
 
 ## Done
-- **Phase 0: Setup** (completed 2027-01-01)
-  - Project scaffold with exact pinned stack: `three@0.188.0`, `@types/three@0.188.0`, `@dimforge/rapier3d-compat@0.21.0`, `typescript@7.1.2`, `vite@8.4.6`, `vitest@5.1.2`, `@types/node@22.20.8`.
-  - Scripts in `package.json`: `dev`, `build`, `preview`, `check` (`tsc --noEmit`), `test` (`vitest run`), `test:watch` (`vitest`).
-  - Idempotent setup script `scripts/setup-env.sh` + repo-scoped `.agents/environment.json` (`npm ci` + shallow clone of `three.js` tag `r188` into git-ignored `reference/three/` at commit `ef8cc6431ec0caea30aa9326dcf5d55d83f77391`). Verified two consecutive clean runs exiting `0`.
-  - Strict TypeScript 7 config (`tsconfig.json`), Vite 8 config (`vite.config.ts`, `VITE_BASE_PATH` defaulting to `./`), Vitest 5 Node config (`vitest.config.ts`), `src/vite-env.d.ts`, `.gitignore`, `ASSETS.md`.
-  - WebGPU renderer foundation (`src/render/renderer.ts`) using `WebGPURenderer` from `three/webgpu` with automatic WebGL2 fallback, `THREE.AgXToneMapping`, `THREE.PCFShadowMap`, `THREE.Timer` (called with no args to avoid r186–r188 negative-delta visibility bug), and resize handling.
-  - Lit ground plane scene (`src/render/greyboxScene.ts`) using `MeshStandardNodeMaterial`, hemisphere light, shadowed directional light, distance fog, procedural grid `CanvasTexture`, and calibration block.
-  - Read-only `window.__game` snapshot (`src/app/gameState.ts`), URL param parser (`src/app/urlParams.ts`), minimal debug overlay (`src/ui/debugOverlay.ts`: backend badge by default in Phase 0, full stats on `?debug=1`, toggleable with `H`).
-  - Inline SVG favicon in `index.html` to prevent `/favicon.ico` 404 console error.
-  - Smoke tests (`tests/phase0.smoke.test.ts`): 5/5 passing.
-  - Verification: `npm run check`, `npm test`, and `npm run build` all pass. Browser preview rendered cleanly on **WebGL2 fallback** (no WebGPU GPU in cloud sandbox), `Draws: 5`, `Tris: 2,011` (`1,984` from `Background.js` `SphereGeometry(1,32,32)` when using `scene.backgroundNode` + `12` shadow box + `12` marker box + `2` ground + `1` output), `Textures: 5`, **0 console errors**.
+- **Phase 0: Setup** (completed 2027-01-01, commit `464eb04`)
+  - Exact pinned stack (`three@0.188.0`, `@types/three@0.188.0`, `@dimforge/rapier3d-compat@0.21.0`, `typescript@7.1.2`, `vite@8.4.6`, `vitest@5.1.2`, `@types/node@22.20.8`).
+  - Idempotent `scripts/setup-env.sh` + repo-scoped `.agents/environment.json` (`npm ci` + `reference/three` at tag `r188`, commit `ef8cc6431ec0caea30aa9326dcf5d55d83f77391`).
+  - `WebGPURenderer` foundation with WebGL2 fallback, `THREE.AgXToneMapping`, `THREE.PCFShadowMap`, `THREE.Timer`, read-only `window.__game`, debug overlay, inline SVG favicon.
+
+- **Phase 1: Drivable grey box** (completed 2027-01-01)
+  - **Measured `Models/CarConcept/GLB/CarConcept.glb` (Q4)** into `src/car/carSpec.ts`:
+    - `extensionsRequired: ['KHR_texture_basisu']`, `213,347` triangles, `10,267,996` bytes.
+    - GLB faces **`+Z` forward** (`modelYawOffsetRad: Math.PI` for `-Z`-forward physics frame).
+    - Front wheel vertices are pre-steered `-30.0°` in GLB rest pose (note for Phase 5!).
+    - Measured tire child nodes (`[84],[89],[94],[99]`): **wheelbase `2.799 m`**, **front track `1.952 m`**, **rear track `1.964 m`**, **wheel outer radius `0.384 m`**, **tyre width `0.280 m`**, body `~2.23 × 1.04 × 4.357 m`. Root node `[0]` carries a `-90°` X matrix.
+  - **Pure math & stage (`src/math/*`, `src/stage/*`, zero Three.js/DOM deps):**
+    - Seeded `sfc32` PRNG + FNV-1a string hash, 2D gradient noise/fBm, `Vec3`/`Quat` helpers.
+    - Erasable `SurfaceId` config (`packed_gravel: 0.80`, `loose_gravel: 0.65`, `mud: 0.50`, `forest_floor: 0.50`, `grass_verge: 0.45`, `water: 0.35`).
+    - Non-intersecting 4-leg serpentine stage (**`3,549.7 m`** timed length, min non-adjacent clearance `48.5 m`, smooth tangent continuity with no reversal cusps), inside `1536 × 1536 m` (`513 × 513` heightfield, 3.0 m step).
+    - Features: start straight, fast S-bends, 2 crests/small jumps, 2 hairpins (`R = 24 m`, `R = 26 m`), 2 tight forest sections, open clearing, **wooden bridge** (`28 m` deck slab above depressed stream bed), and **shallow water ford** (`mu = 0.35`).
+    - Road cross-section: parabolic crown, track-matched wheel ruts (`±0.98 m`), loose shoulders, drainage ditches, smooth outer blend.
+  - **Pure vehicle model (`src/vehicle/*`, zero Three.js/DOM deps):**
+    - Normalized Pacejka tyre curve with load sensitivity (`k_load = 0.14`), combined-slip friction ellipse, rolling resistance, low-speed static stabilization.
+    - 4-wheel ray-cast suspension (`restLength = 0.26 m`, separate bump `ζ = 0.40` / rebound `ζ = 0.65` damping, progressive bump stop, front/rear anti-roll bars).
+    - AWD 6-speed sequential drivetrain (`400 Nm` peak, `finalDrive = 5.15` tuned for measured `0.384 m` wheel radius, 40/60 split, viscous LSD damping, auto-reverse in auto mode per Q7, hydraulic handbrake locking rears + disconnecting rear drive).
+    - Beginner / Normal / Pro assists (ABS, TCS, ESC; ESC/TCS yield during handbrake).
+    - 4× sub-stepped wheel/tyre integration (`480 Hz`) with exact zero-crossing brake clamp.
+    - Pure-pursuit curvature-aware `autodrive` with crest/bridge/ford/tight speed caps and stuck-recovery fallback.
+  - **Rapier physics (`src/sim/*`) & Controls (`src/input/*`) & Grey-box Renderer (`src/render/*`):**
+    - Rapier `heightfield` (column-major verified to `< 0.01 m` at asymmetric off-road points) + road ribbon `trimesh` (`TriMeshFlags.ORIENTED`) + bridge cuboid deck + zero-density convex hull chassis with explicit `setAdditionalMassProperties` (`1300 kg`, exact principal inertia).
+    - Fixed `120 Hz` accumulator (`MAX_FRAME_DT = 0.05 s`) with pose/wheel render interpolation; `R` reset (+5 s penalty); live `M` auto/manual toggle; `Esc` pause; `H` HUD toggle.
+    - Keyboard (speed-sensitive steering + fast counter-steer `8.5 units/s`) and Xbox Gamepad (deadzone, curve, dual-rumble).
+    - Grey-box terrain, vertex-colored road ribbon, bridge + stream, start/finish gates, instanced bollards, `CAR_SPEC`-sized grey-box car (visual shell narrowed between wheels so steering/spin/travel read clearly), spring-arm chase & far-chase cameras (`C` cycles, FOV `60°→75°`, terrain clamp, velocity look, rough-ground shake).
+  - **All Phase 1 Acceptance Criteria PASS (strict thresholds, zero loosening):**
+    - Rest 5 s: `heightVar = 0.0003 cm` (`< 1 cm`), `maxDrift = 0.1685 cm`, `endSpeed = 0.00034 m/s`.
+    - `0 → 100 km/h` (Normal, packed gravel): **`5.625 s`** (`4 to 7 s`).
+    - `80 → 0 km/h` (packed gravel): **`34.98 m`** (Normal/ABS) and **`39.75 m`** (Pro/no-ABS) (`28 to 45 m`).
+    - Full mechanical steering lock (`32°` override) at `60 km/h`: **`minUpDot = 0.9998`** (max tilt `1.21°`, no roll).
+    - Handbrake + steer at `50 km/h` (`2.0 s`): **`118.9°` yaw** (`≥ 90°`).
+    - Autodrive full stage: **`finished=true`, `s=3550.2/3549.7 m`, `time=162.00 s`, `maxSpeed=120.7 km/h`, `maxLat=1.91 m`, `recoveries=0`, `resets=0`, `minGrounded=2`**.
+  - All 38 source/test modules stay under 400 lines (largest: `src/stage/spline.ts` at 364 lines).
+  - Bug fixes caught by testing: removed duplicate coincident control points at `bridgeStart`/`fordStart` (Catmull-Rom cusp reversal), synced Rapier broadphase via zero-dt initial step so rays work before tick 1, converted `SurfaceId` from `const enum` to erasable `as const` object, fixed `-0` ARB output, narrowed grey-box visual shell so wheels are exposed.
 
 ## Next
-- **Phase 1: Drivable grey box**
-  - **First step (required by Q4):** download and inspect `Models/CarConcept/GLB/CarConcept.glb` from `KhronosGroup/glTF-Sample-Assets` (note: user confirms `GLB/CarConcept.glb` requires `KHR_texture_basisu` — inspect node tree, scale, forward axis, and measure exact `wheelbase`, `track`, and `wheelRadius` from its wheel nodes). Store them in `src/car/carSpec.ts` (visual GLB integration stays in Phase 5).
-  - Pure math (`src/math/*`), stage generator (`src/stage/*`), vehicle physics (`src/vehicle/*`), Rapier 120 Hz fixed-step simulation with render interpolation (`src/sim/*`), keyboard + Xbox gamepad input (`src/input/*`), grey-box terrain/road/bridge/car meshes + chase/far-chase camera (`src/render/*`), and full Vitest suite mapped to every SPEC §15 Phase 1 acceptance criterion.
+- **Phase 2: Light and atmosphere**
+  - CC0 forest HDRI (source & record in `ASSETS.md`), sun `DirectionalLight` aligned with HDRI sun, `CSMShadowNode` cascaded shadows stable while driving, height fog / light shafts, `THREE.RenderPipeline` AgX tone mapping, and the 5 fixed benchmark shots (`?shot=1..5`: start line, hairpin, jump, deep forest, cockpit).
 
-## Approved Decisions (Phase 0 & Phase 1)
-- **Q1 (Bridge/ford):** Wooden bridge over shallow stream bed + water puddle/shallow section so both bridge colliders and `water: 0.35` grip are exercised.
-- **Q2 (Build-time deps):** Defer `@dgreenheck/ez-tree@1.1.0`, `@gltf-transform/cli@4.5.1`, and `meshoptimizer@1.3.0` until Phases 4/5/7.
-- **Q3 (Setup script):** Repo-scoped `.agents/environment.json` running `bash scripts/setup-env.sh`.
-- **Q4 (`carSpec.ts` dimensions):** Do NOT use guessed dimensions. Before Phase 1 coding, read `Models/CarConcept/GLB/CarConcept.glb` and measure wheelbase, track, and wheel radius from its wheel nodes. Visual integration stays in Phase 5.
-- **Q5 (Overlay visibility):** Show minimal backend badge by default in Phase 0/1 grey-box, full stats on `?debug=1`.
-- **Q6 (Assist preset for Phase 1 tests):** `0–100`, `60 km/h lock`, `handbrake`, `rest`, and `autodrive` on **Normal**; `80–0` braking verified on **both Normal (ABS) and Pro (no ABS)**.
-- **Q7 (Reverse on `S`/`Down`):** Auto-engage reverse in auto mode when holding brake at `< 0.5 m/s`; manual shift in manual mode.
-- **Q8 (Cameras in Phase 1):** Chase + Far Chase (`C` cycles); Cockpit + Hood in Phase 5.
-- **Q9 (`R` reset / `Esc` pause):** `R` resets unconditionally to nearest centreline facing forward (`+0.5 m` drop, zero velocity, `+5 s` penalty); `Esc` toggles minimal pause state/banner.
-- **Q10 (Base path):** `VITE_BASE_PATH` env var defaulting to `'./'`.
-- **Q11 (Test stage):** Isolated vehicle tests run on `createFlatTestStage('packed_gravel')`; `autodrive` runs on the full seeded 3.5 km stage.
-- **Phase 1 steer-lock test change:** "Full steering lock at 60 km/h" must use the **maximum mechanical steer angle (`32°`)**, not the speed-reduced angle.
-- **Strict acceptance rule:** Never loosen an acceptance threshold or special-case a test to make it pass. If a target cannot be met, stop and report why.
+## Approved Decisions (carried forward)
+- **Q1–Q11 + Phase 1 changes:** Recorded in prior commit `464eb04` and implemented faithfully above (bridge + ford, build-time deps deferred, `.agents/environment.json`, measured `CarConcept.glb` dims, default backend badge, Normal/Pro test matrix, auto-reverse in auto mode, chase/far-chase, unconditional `R` reset +5 s / `Esc` pause, `VITE_BASE_PATH` default `./`, flat proving ground for isolated tests, `32°` mechanical steer test, never loosen thresholds).
 
 ## Known Issues / Unverified Items
-- Cloud browser sandbox has no WebGPU GPU, so Phase 0 verified on the **WebGL2 fallback**; native **WebGPU** backend remains to be verified on user hardware (RTX 5070).
-- Browser sandbox HUD surfaces `console.error` only (does not expose `console.warn` stream or `page.evaluate`), so in-page `window.__game` inspection and `console.warn` absence could not be verified directly in the browser (read-only `window.__game` behavior is covered by Vitest unit tests).
-- Vite emits a non-fatal chunk-size warning (>500 kB) for the single bundled `three/webgpu` chunk (`838.96 kB` raw / `228.07 kB` gzipped); revisit code splitting in Phase 7 when optimizing initial download budget.
-- Using `scene.backgroundNode = color(...)` creates a 1,984-triangle internal sphere (`Background.js` in `r188`); will be replaced by the HDRI sky in Phase 2.
+- Cloud browser sandbox has no WebGPU GPU: verified on **WebGL2 fallback** (`Draws: 27–29`, `Tris: ~597,700`, `Textures: 4`, **0 console errors**; software FPS ~10–13 is not representative of target RTX 5070).
+- Native **WebGPU** backend, physical **Xbox gamepad** input/rumble, manual keyboard driving feel, and `console.warn` / in-page `window.__game` evaluation remain to be verified on user Windows PC (RTX 5070).
+- Production bundle is `5.22 MB` raw / `1.92 MB` gzipped (primarily base64-inlined `@dimforge/rapier3d-compat` WASM + `three/webgpu`); well under the 25 MB initial download budget, revisit chunk splitting in Phase 7.
+- Heightfield terrain is `513 × 513` (`524k` triangles) — Phase 4/7 will revisit chunking/LOD if needed once dense forest is added.
+- Phase 1 uses grey-box materials; `CarConcept.glb` is measured in `src/car/carSpec.ts` and awaits Phase 5 integration (with `KTX2Loader`, logo removal, transparent glass PBR, and pre-steered `-30°` front wheel fix).
